@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Gorodishche Drive — Priora</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#8eb4ca;font-family:Arial,sans-serif;touch-action:none}
+#game{display:block;width:100%;height:100%}
+#hud{position:fixed;top:12px;left:12px;color:white;text-shadow:0 2px 4px #000;font-weight:bold;z-index:3}
+#status{font-size:12px;font-weight:normal;margin-top:5px;max-width:75vw}
+#controls{position:fixed;inset:auto 0 18px 0;display:flex;justify-content:space-between;align-items:end;padding:0 18px;z-index:4;pointer-events:none}
+.cluster{display:flex;gap:12px;pointer-events:auto}
+.ctrl{width:68px;height:68px;border-radius:50%;border:2px solid #ffffffaa;background:#17212dcc;color:white;font-size:25px;font-weight:bold;touch-action:none;user-select:none}
+.pedal{width:74px;height:78px;border-radius:18px;font-size:14px}
+#hint{position:fixed;bottom:112px;left:50%;transform:translateX(-50%);color:white;text-shadow:0 2px 4px black;font-size:12px;white-space:nowrap;z-index:3}
+#maplink{color:white}
+</style>
+</head>
+<body>
+<div id="hud">ГОРОДИЩЕ • PRIORA <div id="speed">0 км/ч</div><div id="status">Загрузка карты…</div></div>
+<canvas id="game"></canvas>
+<div id="hint">◀ ▶ поворот · ГАЗ · ТОРМОЗ</div>
+<div id="controls">
+ <div class="cluster"><button class="ctrl" id="left">◀</button><button class="ctrl" id="right">▶</button></div>
+ <div class="cluster"><button class="ctrl pedal" id="brake">ТОРМОЗ</button><button class="ctrl pedal" id="gas">ГАЗ</button></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script>
+(()=>{
+const canvas=document.getElementById('game'), status=document.getElementById('status'), speedEl=document.getElementById('speed');
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9dc2d7); scene.fog=new THREE.Fog(0x9dc2d7,100,650);
+const camera=new THREE.PerspectiveCamera(66,innerWidth/innerHeight,.1,1200);
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,1.7)); renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+scene.add(new THREE.HemisphereLight(0xeaf5ff,0x647052,1.35));
+const sun=new THREE.DirectionalLight(0xfff1d6,1.2); sun.position.set(-90,150,80); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(1800,1800),new THREE.MeshStandardMaterial({color:0x687b54,roughness:1}));ground.rotation.x=-Math.PI/2;ground.position.y=-.08;ground.receiveShadow=true;scene.add(ground);
+const mat=(c,r=.85,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
+const roadMat=mat(0x34383b), lineMat=mat(0xd8d0ad), curbMat=mat(0x99978c), wallMats=[mat(0xb9ad98),mat(0xd1c4ae),mat(0x9d9b91),mat(0xc5b8a3),mat(0xd8d0c1)];
+function box(w,h,d,material,x,y,z,parent=scene){let o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o}
+function road(a,b,width=8){
+ const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz),ang=Math.atan2(dx,dz);
+ let r=new THREE.Mesh(new THREE.PlaneGeometry(width,len),roadMat);r.rotation.x=-Math.PI/2;r.rotation.z=-ang;r.position.set((a.x+b.x)/2,.015,(a.z+b.z)/2);scene.add(r);
+ // modest road edge markings
+ for(let side of [-1,1]){let x=(a.x+b.x)/2+Math.cos(ang)*side*(width/2-.18),z=(a.z+b.z)/2-Math.sin(ang)*side*(width/2-.18);
+ let edge=new THREE.Mesh(new THREE.BoxGeometry(.12,.025,len),curbMat);edge.position.set(x,.04,z);edge.rotation.y=ang;scene.add(edge)}
+}
+function building(cx,cz,w,d,h,rot=0,idx=0){
+ const g=new THREE.Group();g.position.set(cx,0,cz);g.rotation.y=rot;scene.add(g);
+ const body=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),wallMats[idx%wallMats.length]);body.position.y=h/2;body.castShadow=true;body.receiveShadow=true;g.add(body);
+ const roof=new THREE.Mesh(new THREE.BoxGeometry(w+.15,.22,d+.15),mat(0x57534d));roof.position.y=h+.1;roof.castShadow=true;g.add(roof);
+ const floors=Math.max(1,Math.floor(h/3));
+ for(let f=0;f<floors;f++) for(let x=-w/2+.8;x<w/2-.3;x+=1.8){
+  const win=box(.85,1.05,.045,mat(0x536b77,.3,.15),x,1.2+f*3,d/2+.025,g);
+  const frame=box(.95,1.15,.05,mat(0xe4dfd3),x,1.2+f*3,d/2+.055,g);
+ }
+}
+function createPriora(){
+ const car=new THREE.Group();
+ const body=mat(0x080b10,.24,.72), glass=mat(0x1c303b,.18,.25), tire=mat(0x101113), alloy=mat(0x9da5aa,.3,.75), lamp=mat(0xe8e2c8,.25);
+ box(1.9,.55,4.15,body,0,.72,0,car);
+ box(1.72,.7,2.05,body,0,1.28,-.25,car);
+ // cabin windshield and rear glass
+ let roof=box(1.55,.12,1.65,body,0,1.66,-.25,car);
+ let wind=box(1.58,.48,.045,glass,0,1.48,.79,car);wind.rotation.x=-.32;
+ let rear=box(1.58,.45,.045,glass,0,1.48,-1.28,car);rear.rotation.x=.32;
+ for(let z of [-1.35,1.35])for(let x of [-.98,.98]){
+  let wheel=new THREE.Mesh(new THREE.CylinderGeometry(.39,.39,.23,20),tire);wheel.rotation.z=Math.PI/2;wheel.position.set(x,.42,z);wheel.castShadow=true;car.add(wheel);
+  let hub=new THREE.Mesh(new THREE.CylinderGeometry(.2,.2,.24,16),alloy);hub.rotation.z=Math.PI/2;hub.position.copy(wheel.position);car.add(hub);
+ }
+ for(let x of [-.62,.62]){box(.42,.2,.06,lamp,x,.83,2.09,car);box(.42,.2,.06,mat(0x9b2222),x,.83,-2.09,car)}
+ box(.08,.13,.18,mat(0x171717),-.99,1.2,.2,car);box(.08,.13,.18,mat(0x171717),.99,1.2,.2,car);
+ car.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});scene.add(car);return car;
+}
+const car=createPriora();
+let roads=[], buildings=[];
+const origin={lat:48.809877,lon:44.473676};
+function project(lat,lon){return {x:(lon-origin.lon)*73300,z:-(lat-origin.lat)*111000}}
+function addFallback(){
+ // Approximate local street grid only if live map data is unavailable.
+ for(let z=-180;z<=180;z+=55)road({x:-220,z},{x:220,z},8);
+ for(let x=-220;x<=220;x+=65)road({x,z:-180},{x,z:180},7);
+ for(let x=-190;x<210;x+=28)for(let z=-155;z<165;z+=26)if(Math.random()>.24)building(x+(Math.random()-.5)*5,z+(Math.random()-.5)*5,12+Math.random()*7,10+Math.random()*7,5+Math.random()*10,Math.random()*.12,Math.floor(Math.random()*5));
+}
+async function loadOSM(){
+ const q='[out:json][timeout:18];(way["highway"](around:650,48.809877,44.473676);way["building"](around:650,48.809877,44.473676););out geom;';
+ const url='https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q);
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),22000);
+ try{
+  const res=await fetch(url,{signal:ctl.signal});if(!res.ok)throw Error('map');const data=await res.json();clearTimeout(timer);
+  const ways=data.elements||[];let roadCount=0,bCount=0;
+  for(const w of ways){if(!w.geometry||w.geometry.length<2)continue;
+   const tags=w.tags||{};
+   if(tags.highway){let width=tags.highway==='primary'?10:tags.highway==='secondary'?8:tags.highway==='residential'?6:5;
+    for(let i=1;i<w.geometry.length;i++)road(project(w.geometry[i-1].lat,w.geometry[i-1].lon),project(w.geometry[i].lat,w.geometry[i].lon),width);roadCount++;
+   }else if(tags.building){
+    let pts=w.geometry.map(p=>project(p.lat,p.lon));let minX=Math.min(...pts.map(p=>p.x)),maxX=Math.max(...pts.map(p=>p.x)),minZ=Math.min(...pts.map(p=>p.z)),maxZ=Math.max(...pts.map(p=>p.z));
+    let wdt=Math.max(5,maxX-minX),dep=Math.max(5,maxZ-minZ);if(wdt>65||dep>65)continue;
+    let b=building((minX+maxX)/2,(minZ+maxZ)/2,wdt,dep,Number(tags['building:levels']||2)*2.8,0,bCount++); 
+   }
+  }
+  if(roadCount<2)throw Error('few roads');
+  status.textContent=`Карта OSM загружена: дорог ${roadCount}, зданий ${bCount}.`;
+ }catch(e){clearTimeout(timer);addFallback();status.textContent='Нет связи с картой: включена тестовая схема улиц.'}
+}
+let heading=0,velocity=0,steer=0,gas=0,brake=0;
+function bind(id,prop,val){let el=document.getElementById(id);const down=e=>{e.preventDefault();window[prop]=val},up=e=>{e.preventDefault();if(window[prop]===val)window[prop]=0};el.addEventListener('pointerdown',down);['pointerup','pointercancel','pointerleave'].forEach(t=>el.addEventListener(t,up))}
+bind('left','steer',-1);bind('right','steer',1);bind('gas','gas',1);bind('brake','brake',1);
+function animate(){
+ requestAnimationFrame(animate);let dt=Math.min(.04,clock.getDelta());
+ velocity+=gas*18*dt;velocity-=brake*32*dt;velocity*=Math.pow(.985,dt*60);velocity=Math.max(-5,Math.min(32,velocity));
+ heading-=steer*dt*(.9+Math.abs(velocity)*.045);
+ car.rotation.y=heading;car.position.x+=Math.sin(heading)*velocity*dt;car.position.z+=Math.cos(heading)*velocity*dt;
+ let back=new THREE.Vector3(-Math.sin(heading)*10,6.1,-Math.cos(heading)*10);
+ let target=car.position.clone().add(back);camera.position.lerp(target,.12);
+ let look=car.position.clone();look.y+=1.2;camera.lookAt(look);
+ speedEl.textContent=Math.round(Math.abs(velocity)*3.6)+' км/ч';
+ renderer.render(scene,camera);
+}
+const clock=new THREE.Clock();
+addFallback(); // visible immediately; real map geometry is added when available
+loadOSM();animate();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+})();
+</script>
+</body></html>
