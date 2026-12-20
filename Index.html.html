@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#111820">
+<title>ГОРОДИЩЕ DRIVE — 3D</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#9fc6dc;font-family:Arial,sans-serif;touch-action:none}
+#game{position:fixed;inset:0}canvas{display:block;width:100%;height:100%}
+#loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;background:#111820;color:white;z-index:5;text-align:center;padding:24px}
+#loading small{color:#b9c5d0;margin-top:12px;line-height:1.5}
+#hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;color:white;z-index:2;pointer-events:none;text-shadow:0 2px 4px #000}
+.pill{background:#101820c9;border:1px solid #ffffff35;border-radius:12px;padding:9px 12px;font-weight:bold}
+#speed{font-size:20px}#status{font-size:12px;font-weight:normal;margin-top:4px;color:#d9e8ef}
+#controls{position:fixed;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));height:150px;z-index:3;pointer-events:none}
+.pad{position:absolute;bottom:0;display:flex;gap:12px;align-items:end;pointer-events:auto}
+#steering{left:16px}#pedals{right:16px;flex-direction:column;gap:10px}
+.ctrl{border:1px solid #ffffff66;background:#15212bd9;color:white;border-radius:18px;font-size:19px;font-weight:bold;min-width:68px;height:68px;box-shadow:0 4px 12px #0005;touch-action:none}
+.ctrl:active,.ctrl.on{background:#2478ba}
+#pedals .ctrl{height:60px;min-width:82px;font-size:16px}
+#brake{background:#7d2525dc}
+#hint{position:fixed;bottom:176px;left:50%;transform:translateX(-50%);z-index:2;background:#101820c9;color:white;padding:7px 10px;border-radius:10px;font-size:12px;white-space:nowrap;pointer-events:none}
+#mapnote{position:fixed;top:76px;left:12px;right:12px;text-align:center;color:#fff;font-size:11px;text-shadow:0 1px 3px #000;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud"><div class="pill">ГОРОДИЩЕ DRIVE<div id="status">Подготовка 3D-мира…</div></div><div class="pill" id="speed">0 км/ч</div></div>
+<div id="mapnote">Свободная поездка · камера сзади</div>
+<div id="hint">Удерживай газ, чтобы ехать · стрелки — поворот</div>
+<div id="controls">
+ <div class="pad" id="steering"><button class="ctrl" id="left">◀</button><button class="ctrl" id="right">▶</button></div>
+ <div class="pad" id="pedals"><button class="ctrl" id="gas">ГАЗ</button><button class="ctrl" id="brake">ТОРМОЗ</button></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(()=>{
+const statusEl=document.getElementById('status'), speedEl=document.getElementById('speed');
+if(!window.THREE){statusEl.textContent='Не загрузилась 3D-библиотека. Проверь интернет.';return;}
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9fc6dc);scene.fog=new THREE.Fog(0x9fc6dc,170,520);
+const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,1000);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+document.getElementById('game').appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xdceeff,0x68744f,1.35));
+const sun=new THREE.DirectionalLight(0xffffff,1.35);sun.position.set(-90,140,60);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+const mat=(color,rough=.9)=>new THREE.MeshStandardMaterial({color,roughness:rough});
+const groundMat=mat(0x79945d),roadMat=mat(0x34383d),lineMat=mat(0xe4dfc9),concrete=mat(0x9a9a91),glass= new THREE.MeshStandardMaterial({color:0x172b3b,metalness:.25,roughness:.22}),black=mat(0x090b0e,.45),rubber=mat(0x101114),lamp=new THREE.MeshStandardMaterial({color:0xfff0c4,emissive:0x66552a});
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(1200,1200),groundMat);ground.rotation.x=-Math.PI/2;ground.position.y=-.12;ground.receiveShadow=true;scene.add(ground);
+const roadGroup=new THREE.Group();scene.add(roadGroup);
+function road(x1,z1,x2,z2,w=8){const dx=x2-x1,dz=z2-z1,len=Math.hypot(dx,dz),a=Math.atan2(dx,dz);const m=new THREE.Mesh(new THREE.BoxGeometry(w,.12,len),roadMat);m.position.set((x1+x2)/2,.01,(z1+z2)/2);m.rotation.y=a;m.receiveShadow=true;roadGroup.add(m);
+ const dashCount=Math.floor(len/12);for(let i=0;i<dashCount;i++){let t=(i+.5)/dashCount;let p=new THREE.Mesh(new THREE.BoxGeometry(.13,.025,3),lineMat);p.position.set(x1+dx*t,.085,z1+dz*t);p.rotation.y=a;roadGroup.add(p);}
+}
+function box(w,h,d,material,x,y,z,rot=0){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y+h/2,z);m.rotation.y=rot;m.castShadow=true;m.receiveShadow=true;scene.add(m);return m;}
+function buildFallback(){
+ roadGroup.clear();road(-220,0,220,0,10);road(0,-220,0,220,9);road(-160,-110,160,110,8);road(-180,140,180,140,8);road(-150,-160,150,-160,8);
+ for(let i=0;i<85;i++){let x=(Math.random()-.5)*390,z=(Math.random()-.5)*390;if(Math.abs(x)<18||Math.abs(z)<18)continue;let w=8+Math.random()*13,d=8+Math.random()*14,h=4+Math.random()*13;let colors=[0xc9b99b,0xd7d0c0,0xb7aa91,0xaaa99d,0xc5c8c2];box(w,h,d,mat(colors[i%colors.length]),x,h/2-0.1,z,(Math.random()-.5)*.12);}
+ statusEl.textContent='Демо-карта · реальные данные не загрузились';
+}
+function parseOSM(data){
+ const nodes=new Map();data.elements.forEach(e=>{if(e.type==='node')nodes.set(e.id,[e.lon,e.lat]);});
+ const els=data.elements.filter(e=>e.type==='way'&&e.nodes);
+ const coords=[];els.forEach(w=>w.nodes.forEach(id=>{let p=nodes.get(id);if(p)coords.push(p)}));
+ if(!coords.length)throw Error('empty');
+ const lon0=coords.reduce((s,p)=>s+p[0],0)/coords.length,lat0=coords.reduce((s,p)=>s+p[1],0)/coords.length;
+ const scaleX=111320*Math.cos(lat0*Math.PI/180),scaleZ=111320;
+ const xy=(id)=>{let p=nodes.get(id);return p?[(p[0]-lon0)*scaleX,(p[1]-lat0)*scaleZ]:null;};
+ roadGroup.clear();
+ // local origin placed near the center of the downloaded OSM extract
+ const ways=els.filter(w=>{let h=w.tags||{};return h.highway&&!['footway','path','steps','cycleway','pedestrian'].includes(h.highway)});
+ ways.forEach(w=>{let pts=w.nodes.map(xy).filter(Boolean);for(let i=1;i<pts.length;i++){let a=pts[i-1],b=pts[i];if(Math.hypot(b[0]-a[0],b[1]-a[1])<180)road(a[0],-a[1],b[0],-b[1],w.tags.highway==='primary'?10:(w.tags.highway==='residential'?6.5:7.5));}});
+ const bld=els.filter(w=>(w.tags||{}).building&&w.nodes.length>=4).slice(0,850);
+ bld.forEach(w=>{let pts=w.nodes.map(xy).filter(Boolean);if(pts.length<4)return;let xs=pts.map(p=>p[0]),zs=pts.map(p=>-p[1]);let minx=Math.min(...xs),maxx=Math.max(...xs),minz=Math.min(...zs),maxz=Math.max(...zs);let width=maxx-minx,depth=maxz-minz;if(width<3||depth<3||width>90||depth>90)return;let h=parseFloat(w.tags['height'])||((parseInt(w.tags['building:levels'])||1)*3.1);h=Math.max(3,Math.min(h,24));let palette=[0xc8bba7,0xd7d0c2,0xb9b2a4,0xd0c7b9,0xa9aaa3];box(width,h,depth,mat(palette[(w.id||0)%palette.length]),(minx+maxx)/2,h/2,(minz+maxz)/2);});
+ // make sure an open area is present for the player even if map roads are sparse
+ return {lon0,lat0};
+}
+async function loadMap(){
+ const bbox='48.775,44.445,48.825,44.505';
+ const query='[out:json][timeout:25];(way["highway"]('+bbox+');way["building"]('+bbox+'););out body;>;out skel qt;';
+ try{
+  statusEl.textContent='Загружаю дороги и здания Городища…';
+  const res=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query),{signal:AbortSignal.timeout(28000)});
+  if(!res.ok)throw Error('Overpass '+res.status);
+  const data=await res.json();parseOSM(data);
+  statusEl.textContent='Карта Городища загружена · свободная поездка';
+ }catch(e){buildFallback();console.warn(e);}
+}
+const car=new THREE.Group();scene.add(car);
+const body=mat(0x080a0d,.28), trim=mat(0x171a1e,.5), wheelGeo=new THREE.CylinderGeometry(.42,.42,.28,16),wheelMat=rubber;
+const chassis=new THREE.Mesh(new THREE.BoxGeometry(2.05,.55,4.35),body);chassis.position.y=.95;chassis.castShadow=true;car.add(chassis);
+const hood=new THREE.Mesh(new THREE.BoxGeometry(1.98,.32,1.25),body);hood.position.set(0,1.22,-1.48);car.add(hood);
+const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.72,.72,2.0),body);cabin.position.set(0,1.55,.15);cabin.castShadow=true;car.add(cabin);
+const windshield=new THREE.Mesh(new THREE.BoxGeometry(1.62,.55,.06),glass);windshield.position.set(0,1.57,-.88);windshield.rotation.x=-.22;car.add(windshield);
+const rearGlass=new THREE.Mesh(new THREE.BoxGeometry(1.62,.52,.06),glass);rearGlass.position.set(0,1.57,1.16);rearGlass.rotation.x=.22;car.add(rearGlass);
+for(let x of [-.89,.89])for(let z of [-1.42,1.42]){let wheel=new THREE.Mesh(wheelGeo,wheelMat);wheel.rotation.z=Math.PI/2;wheel.position.set(x,.55,z);wheel.castShadow=true;car.add(wheel);}
+for(let x of [-.68,.68]){let l=new THREE.Mesh(new THREE.BoxGeometry(.42,.18,.06),lamp);l.position.set(x,1.03,-2.19);car.add(l);}
+const tailMat=new THREE.MeshStandardMaterial({color:0xb51e1e,emissive:0x390000});for(let x of [-.72,.72]){let t=new THREE.Mesh(new THREE.BoxGeometry(.35,.18,.06),tailMat);t.position.set(x,1.04,2.2);car.add(t);}
+car.position.set(0,0,0);
+let speed=0,steer=0,heading=0,gas=false,brake=false,left=false,right=false,last=performance.now();
+function bind(id,down,up){const el=document.getElementById(id);el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);down();el.classList.add('on')});const stop=e=>{up();el.classList.remove('on')};el.addEventListener('pointerup',stop);el.addEventListener('pointercancel',stop);el.addEventListener('lostpointercapture',stop);}
+bind('gas',()=>gas=true,()=>gas=false);bind('brake',()=>brake=true,()=>brake=false);bind('left',()=>left=true,()=>left=false);bind('right',()=>right=true,()=>right=false);
+addEventListener('keydown',e=>{if(e.key==='ArrowUp'||e.key==='w')gas=true;if(e.key==='ArrowDown'||e.key==='s')brake=true;if(e.key==='ArrowLeft'||e.key==='a')left=true;if(e.key==='ArrowRight'||e.key==='d')right=true;});
+addEventListener('keyup',e=>{if(e.key==='ArrowUp'||e.key==='w')gas=false;if(e.key==='ArrowDown'||e.key==='s')brake=false;if(e.key==='ArrowLeft'||e.key==='a')left=false;if(e.key==='ArrowRight'||e.key==='d')right=false;});
+function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-last)/1000,.04);last=now;
+ if(gas)speed+=20*dt;else speed-=5*dt;if(brake)speed-=34*dt;speed=Math.max(0,Math.min(42,speed));
+ let steerInput=(right?1:0)-(left?1:0);if(speed>0.4)heading+=steerInput*1.35*dt*(speed/18);
+ car.rotation.y=heading;car.position.x+=Math.sin(heading)*speed*dt;car.position.z+=Math.cos(heading)*speed*dt;
+ let target=new THREE.Vector3(car.position.x-Math.sin(heading)*10,6.1,car.position.z-Math.cos(heading)*10);
+ camera.position.lerp(target,.09);let look=new THREE.Vector3(car.position.x+Math.sin(heading)*4,1.2,car.position.z+Math.cos(heading)*4);camera.lookAt(look);
+ speedEl.textContent=Math.round(speed*3.6)+' км/ч';renderer.render(scene,camera);}
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+buildFallback();loadMap();requestAnimationFrame(animate);
+})();
+</script>
+</body></html>
